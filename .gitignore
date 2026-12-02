@@ -1,12 +1,4 @@
-*.iml
-.gradle/
-.idea/
-local.properties
-.DS_Store
-/build/
-**/build/
-.cxx/
-.externalNativeBuild/
-captures/
-*.apk
-*.aab
+.env
+.venv/
+__pycache__/
+*.py[cod]

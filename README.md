@@ -1,98 +1,74 @@
-# JARVIS-ANDROID — Native C++ Android AI Assistant
+# JARVIS — Mobile-to-PC AI Control
 
-JARVIS is a voice-first Android assistant built with native C++17, Android NDK, NativeActivity and CMake. The application logic, dashboard, voice pipeline, command routing and AI orchestration remain in C++.
+The active project in this repository is now a Windows PC remote-control web app. The previous native Android assistant source is preserved in `legacy-android/` for rollback/reference.
 
-## Non-negotiable architecture
+## Features
+- Mobile responsive dark chat UI with Hindi/English typed commands and Web Speech API voice input.
+- FastAPI + authenticated WebSocket.
+- Gemini API function calling for app launch, screenshot, safe diagnostics and limited system controls.
+- PIN/password authentication, 5 failed-login attempts per 5 minutes per client IP, expiring in-memory sessions.
+- Screenshot displayed in the mobile browser.
 
-- Native C++17 application logic.
-- Android NativeActivity and NDK native_app_glue.
-- OpenGL ES dashboard renderer.
-- AAudio microphone capture and playback.
-- JNI calls from C++ for Android platform APIs.
-- Sherpa-ONNX C++ API and ONNX Runtime for offline speech recognition, keyword spotting and speech generation.
-- Piper phonemizer compiled for Android using CMake/NDK.
-- llama.cpp native runtime for local GGUF inference.
-- Groovy Gradle and AndroidManifest are used only for Android packaging and platform configuration.
-- No Kotlin application source, Java application source, Kotlin Gradle plugin or Compose dependency.
+## Security design
+This app does not allow arbitrary shell execution. Terminal tool commands are exact allowlisted read-only diagnostics only: `whoami`, `hostname`, `ipconfig`, `ipconfig /all`, `tasklist`, `systeminfo`, `date`, `time`. Apps are allowlisted. Use a unique long password. Do not run as Administrator or expose via router port forwarding. Cloudflare Quick Tunnel makes the app public-reachable; use a strong password and Cloudflare Access/named tunnel for routine use. Only run on a PC you own or are authorized to control.
 
-## Implemented code paths
+## Windows setup
+Open PowerShell in repository root:
 
-### Voice pipeline
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+Copy-Item .env.example .env
+notepad .env
+```
 
-- Foreground focus requests microphone permission and starts the native wake-word listener once permission is granted.
-- Streaming keyword spotting is configured for JARVIS and HEY JARVIS.
-- After wake detection, a VAD-style RMS/silence gate captures the spoken command.
-- Capture stops after approximately 0.9 seconds of silence after speech, or a 10-second command safety limit.
-- Whisper Tiny multilingual runs locally for Hindi, English and Hinglish speech-to-text.
-- The wake listener pauses when the app loses foreground focus and can restart when focus returns.
+Set `PC_CONTROL_PIN` to a long unique password and `GEMINI_API_KEY` from https://aistudio.google.com/apikey. Keep `.env` private and never commit it.
 
-### Native commands
+Start the backend:
 
-- Volume up/down.
-- Open WhatsApp.
-- Search contacts through Android Contacts Provider.
-- Exact and partial name matching, with duplicate matches requiring the user to say a more specific name.
-- Open a WhatsApp chat without sending anything.
-- Prepare a requested WhatsApp message only after JARVIS reads back the contact and text and receives a verbal yes/confirmation.
-- The final Send action remains manual inside WhatsApp; JARVIS does not silently send messages.
-- Open YouTube and search YouTube using parsed Hindi, Hinglish or English queries.
-- Open the phone dialer without placing a call.
+```powershell
+python main.py
+```
 
-### Hindi voice output
+## Local Wi-Fi
+Find the PC IPv4 address with `ipconfig`. On a phone connected to the same Wi-Fi, open `http://PC_IPV4:8000`. If needed, allow TCP 8000 only on Windows Private profile:
 
-- Sherpa-ONNX VITS/Piper Hindi voice model.
-- Piper phonemization with bundled eSpeak NG data.
-- Generated speech is played through AAudio.
-- Voice output is integrated in code but pronunciation, interruptions and reliability still require Motorola device testing.
+```powershell
+New-NetFirewallRule -DisplayName "JARVIS PC Control LAN" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private
+```
 
-### Offline AI
+Remove when no longer needed:
 
-- llama.cpp is included as a native C++ dependency.
-- Qwen3 0.6B Q4_K_M GGUF can be downloaded from the app using the Offline AI setup area.
-- The model is not bundled in the APK; first download requires internet and sufficient storage.
-- The download reports progress, uses connection/read timeouts and verifies the final file against a pinned SHA-256 digest before enabling inference.
-- Local inference keeps up to four recent conversation turns in process memory.
-- Prompt length is bounded to fit the model context and old turns are dropped before rejecting an oversized prompt.
-- The model can answer general questions offline after a successful download and load.
-- Model load time, RAM use and inference speed depend on the target Motorola model and available memory.
+```powershell
+Remove-NetFirewallRule -DisplayName "JARVIS PC Control LAN"
+```
 
-## Current platform limitation
+## Cloudflare Quick Tunnel
+Install cloudflared from Cloudflare's official docs. Keep the backend running and open another PowerShell:
 
-The current architecture uses NativeActivity and does not include an Android Service component. Therefore wake-word listening is foreground-only. When JARVIS loses foreground focus, audio capture is stopped. It is not a screen-off or persistent background assistant. A fully backgrounded Android foreground service has a platform component requirement that conflicts with the project's strict C++-only application-source requirement. Do not silently add Kotlin/Java to bypass this.
+```powershell
+cloudflared tunnel --url http://localhost:8000
+```
 
-## Build requirements
+Open the generated temporary `https://*.trycloudflare.com` URL on the phone, then authenticate. Stop with Ctrl+C. Quick Tunnel URL is temporary and changes. For persistent use, configure a named Tunnel and Cloudflare Access.
 
-1. Run scripts/prepare-native-deps.sh.
-2. Build with Gradle using :app:assembleDebug.
-3. The current ABI filter is arm64-v8a.
-4. The minimum Android API is 28; compile SDK is 35; NDK is 27.2.12479018.
+## Configuration
+Copy `.env.example` to `.env` and configure:
+- `PC_CONTROL_PIN`: required password (minimum 8 characters; use substantially longer).
+- `GEMINI_API_KEY`: Google AI Studio key.
+- `GEMINI_MODEL`: model id supported by your Gemini account.
+- `PORT`: defaults to 8000.
+- `SESSION_TTL_SECONDS`: default 12 hours.
 
-GitHub Actions runs native command-engine regression tests, prepares Sherpa/model assets, checks the absence of Kotlin/Java app sources and Kotlin/Compose Gradle dependencies, and builds/uploads the debug APK.
+## Tool allowlists
+- `open_app`: Chrome, VS Code, Notepad, Calculator, Paint, File Explorer.
+- `take_screenshot`: captures primary display and returns JPEG base64 to browser.
+- `run_terminal_command`: exact read-only allowlist documented above.
+- `system_control`: volume up/down, mute, media play/pause, Windows lock.
 
-## Verification policy
+Add a known app executable path explicitly to `APP_PATHS`. Do not accept arbitrary executable paths or shell strings from the browser/model.
 
-A successful CI build proves compilation and packaging for the code revision that triggered that run. It does not prove runtime behavior on a Motorola device. Features count as device-verified only after physical-device testing and recorded results.
-
-## Remaining work
-
-- Keep CI green for every subsequent code change.
-- Install and test the latest APK on the target Motorola device.
-- Validate wake-word accuracy, false activations, VAD timing and command capture in real environments.
-- Validate Hindi ASR quality and TTS pronunciation on-device.
-- Test contact matching on actual address books, including duplicate names and international phone formats.
-- Test WhatsApp confirmation, prefilled text and manual-send behavior.
-- Test YouTube search intents with and without YouTube installed.
-- Download the full Qwen model, verify SHA-256, measure RAM/thermal behavior and test local inference.
-- Add optional online AI only after a provider, credential-entry UX and secure secret-storage design are approved.
-- Decide whether background service behavior can be supported without violating the strict C++ application-source requirement.
-- Complete lifecycle, privacy, crash-recovery, long-duration and production-signing checks.
-
-## Latest fully verified CI
-
-Run 45375534996 successfully built and uploaded a debug APK for commit cc5b4b01c9b3dde01aacd164ff8d0c0c6ecd074a. Newer changes must be verified by their own CI run before being called build-verified.
-
-Repository: https://github.com/iGurpeetSingh/JARVIS-ANDROID
-Actions: https://github.com/iGurpeetSingh/JARVIS-ANDROID/actions
-
-Engineering progress: docs/PROJECT_STATUS.md
-Motorola acceptance tests: docs/MOTOROLA_DEVICE_QA.md
+## Platform and testing
+Backend requires Windows desktop access for pyautogui and the system controls. Voice recognition availability depends on the mobile browser. Verify on a real Windows PC and phone; CI compilation alone cannot verify desktop behavior. Screenshot data may include private information.
